@@ -25,6 +25,10 @@ services:
       DATABASE_URL: "postgresql+asyncpg://orchestra:orchestra@db:5432/orchestra"
       REDIS_URL: "redis://redis:6379/0"
       WORKFLOW_FILES_DIR: "/workspace/trial-folder"
+      MERCURY_BASE_URL: "${MERCURY_BASE_URL:-http://host.docker.internal:8010}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./trial-folder:/workspace/trial-folder
     depends_on:

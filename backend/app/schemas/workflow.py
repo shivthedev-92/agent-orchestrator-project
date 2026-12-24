@@ -32,3 +32,15 @@ class WorkflowResponse(WorkflowBase):
 class WorkflowDetail(WorkflowResponse):
     agents: list[AgentResponse] = []
     connections: list[ConnectionResponse] = []
+
+
+class WorkflowGenerateRequest(BaseModel):
+    prompt: str
+    api_keys: dict[str, str] = {}
+
+
+class WorkflowGenerateResponse(BaseModel):
+    workflow: WorkflowDetail
+    attempts: int
+    schedule: str
+    assumptions: list[str]

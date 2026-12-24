@@ -8,3 +8,9 @@ __pycache__/
 .pytest_cache/
 *.db
 trial-folder/output/
+
+# Graphify build output - regenerate with `graphify update .`
+graphify-out/
+
+# Claude Code per-machine settings
+.claude/settings.local.json

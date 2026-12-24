@@ -12,19 +12,23 @@ function timeAgo(dateStr) {
   return `${days}d ago`;
 }
 
-const PROVIDERS = [
-  { id: 'ollama', label: 'Ollama (Local)', models: ['qwen3:8b'] },
-  { id: 'openai', label: 'OpenAI', models: ['gpt-4o', 'gpt-4o-mini', 'gpt-3.5-turbo'] },
-  { id: 'anthropic', label: 'Anthropic', models: ['claude-sonnet-4-20250514', 'claude-3-opus-20240229', 'claude-3-sonnet-20240229'] },
-  { id: 'opencode', label: 'Opencode', models: ['default'] },
-];
+const EMPTY_FORM = { name: '', description: '', mode: 'ai', prompt: '' };
+
+const PROMPT_PLACEHOLDER = 'Every 15 minutes, crawl CoinDesk for Bitcoin news, keep BTC cards with '
+  + 'speculation above 70 and a 2%+ move, have Claude write a short cautious brief, and email me.';
+
+function storedApiKeys() {
+  try { return JSON.parse(localStorage.getItem('andromeda_api_keys') || '{}') || {}; } catch { return {}; }
+}
 
 export default function ProjectsPage({ onSelect, onLogout }) {
   const [workflows, setWorkflows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [error, setError] = useState('');
-  const [form, setForm] = useState({ name: '', description: '', provider: 'ollama', model: 'qwen3:8b' });
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [generating, setGenerating] = useState(false);
+  const [modalError, setModalError] = useState('');
 
   const load = async () => {
     setLoading(true);
@@ -40,11 +44,28 @@ export default function ProjectsPage({ onSelect, onLogout }) {
   useEffect(() => { load(); }, []);
 
   const openNewModal = () => {
-    setForm({ name: '', description: '', provider: 'ollama', model: 'qwen3:8b' });
+    setForm(EMPTY_FORM);
+    setModalError('');
     setShowModal(true);
   };
 
+  const handleGenerate = async () => {
+    if (!form.prompt.trim()) { setModalError('Describe the workflow you want.'); return; }
+    setGenerating(true);
+    setModalError('');
+    try {
+      const result = await api.generateWorkflow({ prompt: form.prompt, api_keys: storedApiKeys() });
+      setShowModal(false);
+      onSelect(result.workflow.id, result.workflow.name);
+    } catch (err) {
+      setModalError(`Could not generate workflow: ${err.message}`);
+    } finally {
+      setGenerating(false);
+    }
+  };
+
   const handleCreate = async () => {
+    if (form.mode === 'ai') { await handleGenerate(); return; }
     try {
       const name = form.name.trim() || 'Untitled';
       const wf = await api.createWorkflow({ name, description: form.description });
@@ -64,9 +85,6 @@ export default function ProjectsPage({ onSelect, onLogout }) {
       setError(`Could not delete project: ${err.message}`);
     }
   };
-
-  const currentProvider = PROVIDERS.find(p => p.id === form.provider);
-  const currentModels = currentProvider?.models || [];
 
   return (
     <div className="projects-page">
@@ -104,31 +122,33 @@ export default function ProjectsPage({ onSelect, onLogout }) {
                 </button>
               </div>
               <div className="modal-body">
-                <label className="modal-label">Project Name</label>
-                <input className="modal-input" type="text" placeholder="My Workflow" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus/>
-
-                <label className="modal-label">Description</label>
-                <textarea className="modal-input modal-textarea" placeholder="What does this workflow do?" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} rows={3}/>
-
-                <label className="modal-label">LLM Provider</label>
                 <div className="modal-providers">
-                  {PROVIDERS.map((p) => (
-                    <button key={p.id} className={`modal-provider ${form.provider === p.id ? 'active' : ''}`} onClick={() => setForm({ ...form, provider: p.id, model: p.models[0] })}>
-                      {p.label}
-                    </button>
-                  ))}
+                  <button className={`modal-provider ${form.mode === 'ai' ? 'active' : ''}`} onClick={() => setForm({ ...form, mode: 'ai' })}>Describe with AI</button>
+                  <button className={`modal-provider ${form.mode === 'blank' ? 'active' : ''}`} onClick={() => setForm({ ...form, mode: 'blank' })}>Blank canvas</button>
                 </div>
 
-                <label className="modal-label">Model</label>
-                <select className="modal-input modal-select" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })}>
-                  {currentModels.map((m) => (
-                    <option key={m} value={m}>{m}</option>
-                  ))}
-                </select>
+                {form.mode === 'ai' ? (
+                  <>
+                    <label className="modal-label">What should this workflow do?</label>
+                    <textarea className="modal-input modal-textarea" placeholder={PROMPT_PLACEHOLDER} value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })} rows={6} autoFocus/>
+                    <p className="modal-hint">Claude drafts the agents and connections from the Mercury tool catalog, validates them, and opens the result on the canvas for review.</p>
+                  </>
+                ) : (
+                  <>
+                    <label className="modal-label">Project Name</label>
+                    <input className="modal-input" type="text" placeholder="My Workflow" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus/>
+
+                    <label className="modal-label">Description</label>
+                    <textarea className="modal-input modal-textarea" placeholder="What does this workflow do?" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} rows={3}/>
+                  </>
+                )}
+                {modalError && <div className="projects-error">{modalError}</div>}
               </div>
               <div className="modal-footer">
                 <button className="projects-btn ghost" onClick={() => setShowModal(false)}>Cancel</button>
-                <button className="projects-btn primary" onClick={handleCreate}>Create Project</button>
+                <button className="projects-btn primary" onClick={handleCreate} disabled={generating}>
+                  {form.mode === 'ai' ? (generating ? 'Generating…' : 'Generate Workflow') : 'Create Project'}
+                </button>
               </div>
             </div>
           </div>

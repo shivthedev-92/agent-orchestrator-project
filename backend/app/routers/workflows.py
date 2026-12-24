@@ -1,5 +1,7 @@
 from uuid import UUID
 
+import anthropic
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -7,7 +9,21 @@ from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.models.workflow import Workflow
-from app.schemas.workflow import WorkflowCreate, WorkflowUpdate, WorkflowResponse, WorkflowDetail
+from app.schemas.workflow import (
+    WorkflowCreate,
+    WorkflowDetail,
+    WorkflowGenerateRequest,
+    WorkflowGenerateResponse,
+    WorkflowResponse,
+    WorkflowUpdate,
+)
+from app.services.workflow_generator import (
+    GenerationError,
+    WorkflowSpec,
+    generate_spec,
+    materialize_spec,
+    validate_spec,
+)
 
 router = APIRouter(prefix="/api/workflows", tags=["workflows"])
 
@@ -25,6 +41,48 @@ async def create_workflow(data: WorkflowCreate, db: AsyncSession = Depends(get_d
     await db.commit()
     await db.refresh(wf)
     return wf
+
+
+async def _load_detail(db: AsyncSession, workflow_id: UUID) -> Workflow:
+    result = await db.execute(
+        select(Workflow)
+        .options(selectinload(Workflow.agents), selectinload(Workflow.connections))
+        .where(Workflow.id == workflow_id)
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one()
+
+
+@router.post("/generate", response_model=WorkflowGenerateResponse, status_code=201)
+async def generate_workflow(body: WorkflowGenerateRequest, db: AsyncSession = Depends(get_db)):
+    """Generate a workflow from a natural-language prompt with Claude."""
+    if not body.prompt.strip():
+        raise HTTPException(422, "Prompt is required")
+    try:
+        spec, attempts = await generate_spec(body.prompt, body.api_keys.get("anthropic", ""))
+    except GenerationError as exc:
+        raise HTTPException(422, {"message": str(exc), "errors": exc.errors})
+    except anthropic.AuthenticationError:
+        raise HTTPException(401, "Add a valid Anthropic API key to generate workflows.")
+    except anthropic.AnthropicError as exc:
+        raise HTTPException(502, f"Claude request failed: {exc}")
+    workflow = await materialize_spec(db, spec)
+    return {
+        "workflow": await _load_detail(db, workflow.id),
+        "attempts": attempts,
+        "schedule": spec.schedule,
+        "assumptions": spec.assumptions,
+    }
+
+
+@router.post("/from-spec", response_model=WorkflowDetail, status_code=201)
+async def create_workflow_from_spec(spec: WorkflowSpec, db: AsyncSession = Depends(get_db)):
+    """Create a workflow from an explicit spec (import, tests, or reviewed generations)."""
+    errors = validate_spec(spec)
+    if errors:
+        raise HTTPException(422, {"message": "Spec failed validation.", "errors": errors})
+    workflow = await materialize_spec(db, spec)
+    return await _load_detail(db, workflow.id)
 
 
 @router.get("/{workflow_id}", response_model=WorkflowDetail)

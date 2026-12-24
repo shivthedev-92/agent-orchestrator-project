@@ -9,10 +9,10 @@ class AgentBase(BaseModel):
     name: str
     role: str = ""
     model_provider: str = "anthropic"
-    model: str = "sonnet-4"
+    model: str = "claude-opus-5-5"
     system_prompt: str = ""
     temperature: float = 0.4
-    max_tokens: int = 2048
+    max_tokens: int = 16000
     retries: int = 1
     output_schema: str = "freeform"
     skills: list[str] = []

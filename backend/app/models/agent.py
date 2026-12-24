@@ -20,7 +20,7 @@ class Agent(Base):
     model = Column(String(64), nullable=False)
     system_prompt = Column(Text, default="")
     temperature = Column(Float, default=0.4)
-    max_tokens = Column(Integer, default=2048)
+    max_tokens = Column(Integer, default=16000)
     retries = Column(Integer, default=1)
     output_schema = Column(String(32), default="freeform")
     skills = Column(JSONB, default=list)

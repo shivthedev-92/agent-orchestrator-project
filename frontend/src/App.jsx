@@ -7,7 +7,8 @@ import ProjectsPage from './components/ProjectsPage';
 import Library from './components/Library';
 import Canvas from './components/Canvas';
 import Inspector from './components/Inspector';
-import RunOverlay from './components/RunOverlay';
+import RunTerminal from './components/RunTerminal';
+import WorkflowInput from './components/WorkflowInput';
 import { TweaksPanel, TweakSection, TweakRadio, TweakSelect, TweakButton, useTweaks } from './components/TweaksPanel';
 import { AGENT_TEMPLATES } from './data/templates';
 import { MODELS } from './data/models';
@@ -44,7 +45,7 @@ function makeAgent(tpl, x, y, idOverride) {
     skills: [...tpl.skills],
     prompt: tpl.prompt,
     temperature: tpl.defaultTemperature ?? 0.4,
-    maxTokens: tpl.defaultMaxTokens ?? 2048,
+    maxTokens: tpl.defaultMaxTokens ?? 16000,
     retries: 1,
     outputSchema: 'freeform',
     x, y,
@@ -101,6 +102,32 @@ function buildSeed() {
   return { agents: [a1, a2, a3, a4, a5, a6, a7], connections: cs };
 }
 
+function fmtPct(value) {
+  const n = Number(value) || 0;
+  return `${n > 0 ? '+' : ''}${n.toFixed(2)}%`;
+}
+
+// One-line terminal summaries for tool node outputs; the full JSON stays expandable.
+function summarizeToolData(data) {
+  if (Array.isArray(data.jobs)) {
+    const jobs = data.jobs.map((j) => `${j.source}: ${j.status}`).join(', ');
+    return `Scraped ${data.articles_processed ?? 0} article(s) · ${jobs}`;
+  }
+  if (Array.isArray(data.cards)) {
+    if (data.cards.length === 0) return 'No impact cards matched the filters.';
+    const lines = data.cards.map((c) => (
+      `• ${c.coin} ${fmtPct(c.change_percent_4h)} · spec ${c.speculation_score} · ${c.event_type} · ${c.news_title}`
+    ));
+    return [`${data.count} impact card(s)`, ...lines].join('\n');
+  }
+  if ('sent' in data) {
+    if (!data.sent) return `Email not sent: ${data.reason || data.status || 'unknown reason'}`;
+    return `Email ${data.status} → ${data.recipient} · "${data.subject}"`;
+  }
+  if ('rows_exported' in data) return `Warehouse ${data.status}: ${data.message} (${data.rows_exported} rows)`;
+  return null;
+}
+
 function mapBackendAgent(a) {
   return {
     id: a.id,
@@ -117,6 +144,7 @@ function mapBackendAgent(a) {
     maxTokens: a.max_tokens,
     retries: a.retries,
     outputSchema: a.output_schema || 'freeform',
+    config: a.config || {},
     x: a.position_x,
     y: a.position_y,
   };
@@ -153,6 +181,8 @@ export default function App() {
   const [selectedId, setSelectedId] = useState(null);
   const [libraryOpen, setLibraryOpen] = useState(true);
   const [createAgentTrigger, setCreateAgentTrigger] = useState(0);
+  const [terminalTrigger, setTerminalTrigger] = useState(0);
+  const [terminalWide, setTerminalWide] = useState(false);
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('all');
   const [dirty, setDirty] = useState(false);
@@ -217,6 +247,7 @@ export default function App() {
           retries: a.retries,
           output_schema: a.outputSchema || 'freeform',
           skills: a.skills || [],
+          config: a.config || {},
           position_x: a.x,
           position_y: a.y,
           avatar_seed: a.avatarSeed || '',
@@ -347,14 +378,20 @@ export default function App() {
     const pushBackendEntry = (entry) => {
       if (!entry.id || entry.status === 'running' || backendLogIdsRef.current.has(entry.id)) return;
       backendLogIdsRef.current.add(entry.id);
-      const output = entry.output_data?.result || entry.error || 'No output returned.';
+      const data = entry.output_data?.data;
+      const summary = data && !entry.error ? summarizeToolData(data) : null;
+      const output = summary || entry.output_data?.result || entry.error || 'No output returned.';
       const suffix = entry.tokens_used ? ` (${entry.tokens_used} tokens)` : '';
-      pushLog(entry.agent_name || 'agent', `${output}${suffix}`, entry.status === 'failed' ? 'err' : 'ok');
+      const kind = entry.status === 'failed' ? 'err' : entry.status === 'skipped' ? 'warn' : 'ok';
+      const detail = summary ? JSON.stringify(data, null, 2) : null;
+      pushLog(entry.agent_name || 'agent', `${output}${suffix}`, kind, detail);
     };
 
     const finishBackendRun = (status, error = '') => {
       stopBackendPolling();
       setBackendRunning(false);
+      cancelAnimationFrame(runRef.current.raf);
+      setRunning(false);
       pushLog('orchestrator', status === 'completed' ? 'backend run complete' : `backend run failed: ${error || 'unknown error'}`, status === 'completed' ? 'ok' : 'err');
     };
 
@@ -367,14 +404,14 @@ export default function App() {
             for (const event of relay.events || []) {
               lastEventId = event.id;
               const payload = event.payload || {};
-              if (event.type === 'agent_completed' || event.type === 'agent_failed') {
+              if (['agent_completed', 'agent_failed', 'agent_skipped'].includes(event.type)) {
                 pushBackendEntry({
                   id: payload.log_id,
                   agent_name: payload.agent_name,
                   output_data: payload.output_data,
                   tokens_used: payload.tokens_used,
                   error: payload.error,
-                  status: event.type === 'agent_failed' ? 'failed' : 'completed',
+                  status: { agent_failed: 'failed', agent_skipped: 'skipped' }[event.type] || 'completed',
                 });
               }
               if (event.type === 'run_completed') finishBackendRun('completed');
@@ -401,6 +438,8 @@ export default function App() {
     stopBackendPolling();
     setLog([]);
     backendLogIdsRef.current = new Set();
+    setLibraryOpen(true);
+    setTerminalTrigger((n) => n + 1);
     if (agents.length === 0) {
       pushLog('orchestrator', 'add at least one agent before running the workflow', 'err');
       return;
@@ -437,10 +476,10 @@ export default function App() {
     pushLog('orchestrator', 'halted', 'err');
   };
 
-  const pushLog = (who, msg, kind) => {
+  const pushLog = (who, msg, kind, detail = null) => {
     const d = new Date();
     const ts = `${d.getHours().toString().padStart(2,'0')}:${d.getMinutes().toString().padStart(2,'0')}:${d.getSeconds().toString().padStart(2,'0')}.${d.getMilliseconds().toString().padStart(3,'0').slice(0,3)}`;
-    setLog((L) => [...L, { t: ts, who, msg, kind }]);
+    setLog((L) => [...L, { t: ts, who, msg, kind, detail }]);
   };
 
   useEffect(() => {
@@ -453,62 +492,23 @@ export default function App() {
       const since = now - runRef.current.stepStart;
       const p = Math.min(1, since / STEP_MS);
       setRunProgress(p);
+      // Visual progress only: the terminal shows real backend results, never this animation.
       if (p >= 1) {
-        const doneId = runOrder[runStep];
-        if (doneId) {
-          const a = agents.find(x => x.id === doneId);
-          pushLog(a?.name || doneId, randomCompletionMsg(a), 'ok');
-        }
         if (runStep >= runOrder.length - 1) {
           setRunning(false);
           setRunStep(runOrder.length);
           setRunDoneIds([...runOrder]);
-          pushLog('orchestrator', `complete in ${elapsed.toFixed(2)}s`, 'ok');
           return;
         }
-        const nextStep = runStep + 1;
-        setRunStep(nextStep);
+        setRunStep(runStep + 1);
         setRunProgress(0);
         runRef.current.stepStart = now;
-        const nextAgent = agents.find(x => x.id === runOrder[nextStep]);
-        if (nextAgent) pushLog(nextAgent.name, randomStartMsg(nextAgent), '');
       }
       runRef.current.raf = requestAnimationFrame(tick);
     };
-    if (runStep === 0) {
-      const a0 = agents.find(x => x.id === runOrder[0]);
-      if (a0) pushLog(a0.name, randomStartMsg(a0), '');
-    }
     runRef.current.raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(runRef.current.raf);
   }, [running, runStep, agents, runOrder]);
-
-  function randomStartMsg(a) {
-    if (!a) return 'starting…';
-    const opts = {
-      'Feature Spec':         'parsing PRD and extracting requirements…',
-      'Code Generator':       'generating production code from spec…',
-      'Code Reviewer':        'running static analysis and security scan…',
-      'Test Case Designer':   'designing test matrix with edge cases…',
-      'Unit Test Runner':     'executing test suite across 3 runtimes…',
-      'Deployment Coordinator':'running canary rollout to staging…',
-      'Doc Writer':           'generating API docs and changelog…',
-    };
-    return opts[a.name] || 'thinking…';
-  }
-  function randomCompletionMsg(a) {
-    if (!a) return 'done';
-    const opts = {
-      'Feature Spec':         'spec complete: 4 endpoints, 12 models, 8 rules',
-      'Code Generator':       'generated 3 services · 1,420 LOC · 0 lint errors',
-      'Code Reviewer':        '2 warnings · 1 info · 0 critical · score 9.2/10',
-      'Test Case Designer':   '48 test cases · 92% coverage · 12 edge cases',
-      'Unit Test Runner':     '142/142 passed · 87% coverage · 1.2s runtime',
-      'Deployment Coordinator':'v2.4.1 live on staging · health OK · 12s rollout',
-      'Doc Writer':           'README + API ref + changelog written to /docs',
-    };
-    return opts[a.name] || 'returned';
-  }
 
   const updateAgent = useCallback((id, patch) => {
     setAgents((A) => A.map(a => a.id === id ? { ...a, ...patch } : a));
@@ -629,6 +629,22 @@ export default function App() {
         onSpawnAt={spawnAt}
         open={libraryOpen} onToggle={() => setLibraryOpen((o) => !o)}
         createTrigger={createAgentTrigger}
+        terminalTrigger={terminalTrigger}
+        terminalLive={running || backendRunning}
+        terminalWide={terminalWide}
+        terminal={(
+          <RunTerminal
+            running={running}
+            backendRunning={backendRunning}
+            runOrder={runOrder}
+            runStep={runStep}
+            runElapsed={runElapsed}
+            log={log}
+            wide={terminalWide}
+            onToggleWide={() => setTerminalWide((w) => !w)}
+            onClear={() => setLog([])}
+          />
+        )}
       />
 
       <Canvas
@@ -659,16 +675,10 @@ export default function App() {
         connectionsCount={selectedAgent ? connections.filter(c => c.fromId === selectedAgent.id || c.toId === selectedAgent.id).length : 0}
       />
 
-      <RunOverlay
-        running={running}
-        agents={agents}
-        runOrder={runOrder}
-        runStep={runStep}
-        runElapsed={runElapsed}
-        log={log}
-        backendRunning={backendRunning}
-        workflowInput={workflowInput}
-        onWorkflowInput={setWorkflowInput}
+      <WorkflowInput
+        value={workflowInput}
+        onChange={setWorkflowInput}
+        disabled={running || backendRunning}
       />
 
       <TweaksPanel>

@@ -19,6 +19,7 @@ from app.services.workflow import get_workflow_graph, topological_sort
 from app.services.llm_gateway import call_llm
 from app.services.docker_executor import run_agent_in_docker
 from app.services.run_events import publish_run_event
+from app.services.mercury_tools import run_tool
 
 
 WORKFLOW_FILES_DIR = (
@@ -148,6 +149,7 @@ async def execute_workflow(
             order = topological_sort(agents, connections)
 
             context = {}
+            statuses: dict[str, str] = {}
             for i, agent_id_str in enumerate(order):
                 agent_id = UUID(agent_id_str)
                 agent = next((a for a in agents if a.id == agent_id), None)
@@ -160,6 +162,34 @@ async def execute_workflow(
                     src_id = str(c.from_agent_id)
                     if src_id in context:
                         input_data[str(c.id)] = context[src_id]
+
+                blocked_by = [
+                    str(c.from_agent_id) for c in upstream
+                    if statuses.get(str(c.from_agent_id)) in {"failed", "skipped"}
+                ]
+                if blocked_by:
+                    statuses[agent_id_str] = "skipped"
+                    skip_log = RunLog(
+                        run_id=run_id,
+                        agent_id=agent_id,
+                        agent_name=agent.name,
+                        step=i,
+                        status="skipped",
+                        input_data=input_data,
+                        error="Skipped because an upstream agent failed or was skipped.",
+                    )
+                    db.add(skip_log)
+                    await db.commit()
+                    await publish_run_event(
+                        run_id,
+                        "agent_skipped",
+                        log_id=skip_log.id,
+                        agent_id=agent_id,
+                        agent_name=agent.name,
+                        step=i,
+                        error=skip_log.error,
+                    )
+                    continue
 
                 log_entry = RunLog(
                     run_id=run_id,
@@ -198,7 +228,14 @@ async def execute_workflow(
                     "content": task_instruction + "\n" + json.dumps(workflow_envelope, ensure_ascii=False),
                 }]
 
-                if _has_skill(agent, "Read"):
+                tool = (agent.config or {}).get("tool")
+                if tool:
+                    result = await run_tool(
+                        tool,
+                        (agent.config or {}).get("params", {}),
+                        [value.get("data", {}) for value in input_data.values()],
+                    )
+                elif _has_skill(agent, "Read"):
                     files = workflow_envelope["files"]
                     result = {
                         "content": json.dumps({"files": files}, ensure_ascii=False),
@@ -234,6 +271,8 @@ async def execute_workflow(
                     "latency_ms": result.get("latency_ms", 0),
                 }
 
+                if "data" in result:
+                    output["data"] = result["data"]
                 if _has_skill(agent, "Read"):
                     output["files"] = workflow_envelope["files"]
                 if result.get("error"):
@@ -246,6 +285,7 @@ async def execute_workflow(
                 context[agent_id_str] = output
 
                 log_entry.status = "completed" if not result.get("error") else "failed"
+                statuses[agent_id_str] = log_entry.status
                 log_entry.output_data = output
                 log_entry.tokens_used = result.get("tokens", 0)
                 log_entry.latency_ms = result.get("latency_ms", 0)
@@ -265,10 +305,17 @@ async def execute_workflow(
                     error=log_entry.error,
                 )
 
-            run.status = "completed"
+            failed = [a.name for a in agents if statuses.get(str(a.id)) == "failed"]
             run.finished_at = datetime.now(timezone.utc)
-            await db.commit()
-            await publish_run_event(run_id, "run_completed")
+            if failed:
+                run.status = "failed"
+                run.error = f"{len(failed)} agent(s) failed: {', '.join(failed)}"
+                await db.commit()
+                await publish_run_event(run_id, "run_failed", error=run.error)
+            else:
+                run.status = "completed"
+                await db.commit()
+                await publish_run_event(run_id, "run_completed")
 
         except Exception as e:
             run.status = "failed"

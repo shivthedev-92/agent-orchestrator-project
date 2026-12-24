@@ -22,6 +22,7 @@ export const api = {
   createWorkflow: (data) => request('POST', '/workflows', data),
   updateWorkflow: (id, data) => request('PUT', `/workflows/${id}`, data),
   deleteWorkflow: (id) => request('DELETE', `/workflows/${id}`),
+  generateWorkflow: (data) => request('POST', '/workflows/generate', data),
 
   // Agents
   addAgent: (workflowId, data) => request('POST', `/workflows/${workflowId}/agents`, data),

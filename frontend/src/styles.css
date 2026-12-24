@@ -90,11 +90,10 @@ input, textarea, select { font: inherit; color: inherit; }
   position: fixed; inset: 0;
   display: grid;
   grid-template-columns: 280px 1fr auto;
-  grid-template-rows: 52px minmax(0, 1fr) auto;
+  grid-template-rows: 52px minmax(0, 1fr);
   grid-template-areas:
     "topbar topbar topbar"
-    "inspector canvas library"
-    "inspector terminal library";
+    "inspector canvas library";
   background: var(--bg);
   color: var(--fg);
 }
@@ -300,7 +299,10 @@ input, textarea, select { font: inherit; color: inherit; }
   min-height: 0; min-width: 0;
   width: 280px;
   overflow: hidden;
+  transition: width 180ms ease;
 }
+.library.terminal-view { width: 440px; }
+.library.terminal-view.wide { width: min(760px, 55vw); }
 .library.closed {
   width: 0;
   min-width: 0;
@@ -322,7 +324,7 @@ input, textarea, select { font: inherit; color: inherit; }
 }
 .lib-toggle:hover { color: var(--fg); background: var(--bg-elev-3); }
 .lib-mode-tabs {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px;
+  display: grid; grid-template-columns: repeat(4, auto); gap: 3px;
   padding: 10px 10px 2px;
 }
 .lib-mode-tab {
@@ -331,6 +333,11 @@ input, textarea, select { font: inherit; color: inherit; }
   font-size: 10.5px; cursor: pointer;
 }
 .lib-mode-tab:hover { color: var(--fg); background: var(--bg-elev-2); }
+.lib-tab-live {
+  display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%;
+  background: var(--accent); vertical-align: middle;
+  animation: term-pulse 1.2s ease-in-out infinite;
+}
 .lib-mode-tab.active { color: var(--accent); background: var(--accent-soft); border-color: oklch(from var(--accent) l c h / 0.28); }
 .lib-search {
   padding: 10px 12px 8px;
@@ -1017,27 +1024,6 @@ input, textarea, select { font: inherit; color: inherit; }
   padding: 0 6px; min-width: 44px; text-align: center;
 }
 
-.run-overlay {
-  grid-area: terminal;
-  z-index: 12;
-  display: grid; grid-template-columns: minmax(280px, 0.8fr) minmax(420px, 1.8fr);
-  gap: 0;
-  min-height: 154px; max-height: 230px;
-  background: var(--bg-elev-1);
-  border-top: 1px solid var(--line);
-  box-shadow: 0 -8px 24px oklch(0 0 0 / 0.14);
-}
-.run-card {
-  min-width: 0;
-  border-right: 1px solid var(--line);
-  padding: 10px 12px;
-}
-.run-title {
-  display: flex; align-items: center; justify-content: space-between;
-  margin-bottom: 6px;
-}
-.run-title b { font-weight: 600; font-size: 12.5px; letter-spacing: -0.01em; }
-.run-title .timer { font-family: 'Geist Mono', monospace; font-size: 11px; color: var(--accent); }
 .run-input {
   width: 100%; min-height: 66px; resize: vertical;
   appearance: none; border: 1px solid var(--line); border-radius: 8px;
@@ -1077,8 +1063,89 @@ input, textarea, select { font: inherit; color: inherit; }
 [data-theme="dark"] .run-log .who { color: oklch(from var(--accent) calc(l + 0.05) c h); }
 .run-log .ok { color: var(--good); }
 .run-log .err { color: var(--error); }
+.run-log .warn { color: var(--warn); }
 .run-log-entry { white-space: pre-wrap; overflow-wrap: anywhere; }
 .run-log-empty { color: var(--fg-faint); font-size: 11px; }
+
+/* Terminal tab (right pane) */
+.term {
+  flex: 1; min-height: 0;
+  display: flex; flex-direction: column;
+  border-top: 1px solid var(--line); margin-top: 8px;
+}
+.term-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.term-head b { font-size: 12.5px; font-weight: 600; letter-spacing: -0.01em; }
+.term-status { width: 7px; height: 7px; border-radius: 50%; background: var(--fg-faint); }
+.term-status.live { background: var(--accent); animation: term-pulse 1.2s ease-in-out infinite; }
+@keyframes term-pulse { 50% { opacity: 0.35; } }
+.term-timer { font-family: 'Geist Mono', monospace; font-size: 11px; color: var(--accent); }
+.term-spacer { flex: 1; }
+.term-btn {
+  appearance: none; border: 1px solid var(--line); background: var(--bg-elev-2);
+  color: var(--fg-muted); border-radius: 6px; padding: 3px 8px;
+  font-size: 11px; cursor: pointer;
+}
+.term-btn:hover:not(:disabled) { color: var(--fg); background: var(--bg-elev-3); }
+.term-btn:disabled { opacity: 0.4; cursor: default; }
+.term-stages { margin: 0; padding: 8px 12px 0; }
+.run-log.term-log { flex: 1; max-height: none; padding: 8px 12px 16px; }
+.term-entry {
+  padding: 7px 0 8px 9px; margin-bottom: 2px;
+  border-left: 2px solid var(--line);
+}
+.term-entry.ok { border-left-color: oklch(from var(--good) l c h / 0.6); }
+.term-entry.err { border-left-color: var(--error); }
+.term-entry.warn { border-left-color: var(--warn); }
+.term-meta { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 2px; }
+.term-meta .ts { margin-right: 0; }
+.term-msg { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg-muted); }
+.term-msg.err { color: var(--error); }
+.term-detail { margin-top: 4px; }
+.term-detail summary { cursor: pointer; color: var(--fg-faint); font-size: 10.5px; }
+.term-detail summary:hover { color: var(--fg-muted); }
+.term-detail pre {
+  margin: 6px 0 0; padding: 8px; border-radius: 6px;
+  background: var(--bg-elev-2); color: var(--fg-muted);
+  font: inherit; font-size: 10.5px; white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 320px; overflow: auto;
+}
+.term-msg.warn { color: var(--warn); }
+
+/* Floating workflow input (over the canvas) */
+.wf-input-pill, .wf-input-card {
+  grid-area: canvas;
+  align-self: end; justify-self: center;
+  margin-bottom: 18px; z-index: 12;
+  background: var(--bg-elev-1);
+  border: 1px solid var(--line);
+  box-shadow: 0 10px 30px oklch(0 0 0 / 0.22);
+}
+.wf-input-pill {
+  appearance: none; cursor: pointer;
+  display: flex; align-items: center; gap: 8px;
+  max-width: min(420px, 80%);
+  padding: 7px 14px 7px 11px; border-radius: 999px;
+  color: var(--fg); font-size: 12px;
+}
+.wf-input-pill:hover { border-color: oklch(from var(--accent) l c h / 0.4); }
+.wf-input-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.wf-input-label { font-weight: 600; flex: none; }
+.wf-input-preview { color: var(--fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wf-input-preview.empty { color: var(--fg-faint); }
+.wf-input-card {
+  width: min(460px, 90%);
+  padding: 10px 12px 12px; border-radius: 12px;
+}
+.wf-input-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.wf-input-head b { font-size: 12.5px; font-weight: 600; }
+.wf-input-close {
+  appearance: none; border: 0; background: transparent; cursor: pointer;
+  color: var(--accent); font-size: 12px; padding: 2px 4px;
+}
 
 /* =========================================================
    Drag preview (ghost while dragging from library)
@@ -1430,6 +1497,11 @@ input, textarea, select { font: inherit; color: inherit; }
   margin: 0;
 }
 
+.auth-error {
+  margin: 4px 0 10px; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid rgba(255,68,68,0.25); background: rgba(255,68,68,0.08);
+  color: var(--error); font-size: 12px;
+}
 .auth-field {
   margin-bottom: 16px;
 }
@@ -1927,6 +1999,7 @@ input, textarea, select { font: inherit; color: inherit; }
 }
 .modal-input:focus { border-color: var(--accent); }
 .modal-textarea { resize: vertical; font-family: inherit; }
+.modal-hint { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--fg-dim); }
 .modal-select { cursor: pointer; }
 .modal-providers {
   display: flex; flex-wrap: wrap; gap: 6px;

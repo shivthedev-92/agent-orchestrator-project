@@ -17,14 +17,14 @@ function saveCustom(agents) {
 
 const EMPTY_FORM = {
   name: '', role: '', prompt: '',
-  model: 'sonnet-4', skills: [], skillsText: '',
-  temperature: 0.4, maxTokens: 2048,
+  model: 'claude-opus-5-5', skills: [], skillsText: '',
+  temperature: 0.4, maxTokens: 16000,
 };
 
 let _customId = Date.now();
 function nextCustomId() { return 'custom-' + (_customId++).toString(36); }
 
-export default function Library({ query, onQuery, tab, onTab, onStartDrag, onSpawnAt, open, onToggle, createTrigger }) {
+export default function Library({ query, onQuery, tab, onTab, onStartDrag, onSpawnAt, open, onToggle, createTrigger, terminal, terminalTrigger, terminalLive, terminalWide }) {
   const [customAgents, setCustomAgents] = useState(loadCustom);
   const [showForm, setShowForm] = useState(false);
   const [activeView, setActiveView] = useState('marketplace');
@@ -35,12 +35,19 @@ export default function Library({ query, onQuery, tab, onTab, onStartDrag, onSpa
 
   useEffect(() => {
     if (createTrigger > 0) {
-      setForm({ ...EMPTY_FORM, model: 'sonnet-4' });
+      setForm({ ...EMPTY_FORM, model: 'claude-opus-5-5' });
       setEditingId(null);
       setShowForm(true);
       setActiveView('create');
     }
   }, [createTrigger]);
+
+  useEffect(() => {
+    if (terminalTrigger > 0) {
+      setShowForm(false);
+      setActiveView('terminal');
+    }
+  }, [terminalTrigger]);
 
   const allTemplates = React.useMemo(() => {
     const customEntries = customAgents.map((a) => ({
@@ -86,7 +93,7 @@ export default function Library({ query, onQuery, tab, onTab, onStartDrag, onSpa
   ];
 
   const openCreate = () => {
-    setForm({ ...EMPTY_FORM, model: 'sonnet-4' });
+    setForm({ ...EMPTY_FORM, model: 'claude-opus-5-5' });
     setEditingId(null);
     setShowForm(true);
     setActiveView('create');
@@ -102,7 +109,7 @@ export default function Library({ query, onQuery, tab, onTab, onStartDrag, onSpa
       skills: [...agent.skills],
       skillsText: agent.skills.join(', '),
       temperature: agent.temperature || 0.4,
-      maxTokens: agent.maxTokens || 2048,
+      maxTokens: agent.maxTokens || 16000,
     });
     setEditingId(agent.id);
     setShowForm(true);
@@ -144,7 +151,7 @@ export default function Library({ query, onQuery, tab, onTab, onStartDrag, onSpa
   };
 
   return (
-    <aside className={`library${open ? '' : ' closed'}`}>
+    <aside className={`library${open ? '' : ' closed'}${activeView === 'terminal' ? ` terminal-view${terminalWide ? ' wide' : ''}` : ''}`}>
       <button className="lib-toggle" onClick={onToggle} title={open ? 'Close agent library' : 'Open agent library'}>
         {open ? (
           <svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2" fill="none">
@@ -162,9 +169,12 @@ export default function Library({ query, onQuery, tab, onTab, onStartDrag, onSpa
         <button className={`lib-mode-tab ${activeView === 'create' ? 'active' : ''}`} onClick={openCreate}>Create Agent</button>
         <button className={`lib-mode-tab ${activeView === 'my-agents' ? 'active' : ''}`} onClick={() => { setActiveView('my-agents'); setShowForm(false); }}>My Agents</button>
         <button className={`lib-mode-tab ${activeView === 'marketplace' ? 'active' : ''}`} onClick={() => { setActiveView('marketplace'); setShowForm(false); }}>Marketplace</button>
+        <button className={`lib-mode-tab ${activeView === 'terminal' ? 'active' : ''}`} onClick={() => { setActiveView('terminal'); setShowForm(false); }}>
+          Terminal{terminalLive && <span className="lib-tab-live"/>}
+        </button>
       </div>
 
-      {activeView === 'create' && showForm ? (
+      {activeView === 'terminal' ? terminal : activeView === 'create' && showForm ? (
         <div className="lib-create-form">
           <div className="lib-create-head">
             <h3>{editingId ? 'Edit Agent' : 'Create Agent'}</h3>

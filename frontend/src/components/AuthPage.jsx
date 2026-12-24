@@ -5,12 +5,14 @@ export default function AuthPage({ onAuth, onBack }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [error, setError] = useState('');
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!email || !password) return;
-    if (mode === 'signup' && !name) return;
-    onAuth({ mode, email, name });
+    if (mode === 'signup' && !name.trim()) { setError('Enter your full name.'); return; }
+    if (!email.trim() || !password) { setError('Enter an email and a password.'); return; }
+    setError('');
+    onAuth({ mode, email: email.trim(), name });
   };
 
   return (
@@ -32,7 +34,7 @@ export default function AuthPage({ onAuth, onBack }) {
           <p>{mode === 'signin' ? 'Sign in to Andromeda to continue' : 'Start building agent workflows with your team'}</p>
         </div>
 
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} noValidate>
           {mode === 'signup' && (
             <div className="auth-field">
               <label>Full name</label>
@@ -50,6 +52,7 @@ export default function AuthPage({ onAuth, onBack }) {
           {mode === 'signin' && (
             <button type="button" className="auth-forgot">Forgot password?</button>
           )}
+          {error && <div className="auth-error" role="alert">{error}</div>}
           <button type="submit" className="auth-submit">
             {mode === 'signin' ? 'Sign In' : 'Create Account'}
           </button>

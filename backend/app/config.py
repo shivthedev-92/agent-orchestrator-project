@@ -9,6 +9,9 @@ class Settings(BaseSettings):
     redis_stream_maxlen: int = 1000
     redis_stream_ttl_seconds: int = 86_400
     workflow_files_dir: str = ""
+    anthropic_api_key: str = ""  # server-side fallback when the client sends no key
+    generator_model: str = "claude-opus-5-5"
+    mercury_base_url: str = "http://localhost:8010"
 
     executor_mode: str = "inprocess"  # "docker" or "inprocess"
     agent_runner_image: str = "andromeda-agent-runner:latest"
